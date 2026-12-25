@@ -45,14 +45,22 @@ func main() {
 		Width:            590,
 		Height:           720,
 		MinWidth:         520,
-		MinHeight:        540,
-		BackgroundColour: application.NewRGB(27, 27, 27), // --bg in style.css (#1b1b1b), so there's no flash at start
+		MinHeight:        640,                            // the Keys tab with a two-line warning
+		BackgroundColour: application.NewRGB(17, 17, 17), // --bg in style.css (#111111), so there's no flash at start
 		URL:              "/",
 		// Files dropped on elements marked data-file-drop-target arrive here.
 		EnableFileDrop: true,
 	})
 	window.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		app.Event.Emit("files:dropped", e.Context().DroppedFiles())
+	})
+
+	// Closing during a job would cut it short: ask in the window first.
+	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if svc.askBeforeClosing() {
+			e.Cancel()
+			app.Event.Emit("close:asked")
+		}
 	})
 
 	if err := app.Run(); err != nil {

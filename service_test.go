@@ -96,12 +96,12 @@ func TestAddPathsSizes(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "five.txt")
 	write(t, p, "12345")
-	res := (&SageService{}).AddPaths(nil, []string{p})
+	res := (&SageService{}).AddPaths(nil, "", []string{p})
 	if res.Sizes[p] != 5 {
 		t.Fatalf("sizes: %v", res.Sizes)
 	}
 	// Nothing new added: the existing list keeps its sizes.
-	res = (&SageService{}).AddPaths([]string{p}, []string{filepath.Join(dir, "missing.txt")})
+	res = (&SageService{}).AddPaths([]string{p}, "encrypt", []string{filepath.Join(dir, "missing.txt")})
 	if len(res.Files) != 1 || res.Sizes[p] != 5 || !strings.HasPrefix(res.Note, "No files could be added") {
 		t.Fatalf("no-files branch: %+v", res)
 	}
@@ -165,7 +165,7 @@ func TestStatus(t *testing.T) {
 		enabled bool
 		hint    string
 	}{
-		{"no files", Request{}, false, "Drop files"},
+		{"no files", Request{}, false, "Output goes next to"},
 		{"needs passphrase", Request{Files: []string{plain}, PassInfo: info(false, false, true, false)}, false, "Enter the passphrase"},
 		{"needs confirm", Request{Files: []string{plain}, PassInfo: info(true, false, false, false)}, false, "Repeat"},
 		{"mismatch", Request{Files: []string{plain}, PassInfo: info(true, true, false, false)}, false, "do not match"},
@@ -316,7 +316,7 @@ func TestExpandPaths(t *testing.T) {
 	write(t, filepath.Join(dir, "a.txt"), "a")
 	os.Mkdir(filepath.Join(dir, "sub"), 0o700)
 	write(t, filepath.Join(dir, "sub", "c.txt"), "c")
-	got, skipped, problems := expandPaths([]string{dir, filepath.Join(dir, "missing")})
+	got, skipped, _, problems := expandPaths([]string{dir, filepath.Join(dir, "missing")})
 	if len(got) != 2 || filepath.Base(got[0]) != "a.txt" || filepath.Base(got[1]) != "b.txt" {
 		t.Fatalf("folder should add its own files, sorted, no subfolders: %v", got)
 	}
@@ -329,7 +329,7 @@ func TestExpandPaths(t *testing.T) {
 	wd, _ := os.Getwd()
 	defer os.Chdir(wd)
 	os.Chdir(dir)
-	if got, _, _ := expandPaths([]string{"a.txt"}); len(got) != 1 || !filepath.IsAbs(got[0]) {
+	if got, _, _, _ := expandPaths([]string{"a.txt"}); len(got) != 1 || !filepath.IsAbs(got[0]) {
 		t.Fatalf("relative path not made absolute: %v", got)
 	}
 }
@@ -355,7 +355,7 @@ func TestAddPathsExplainsUnreadable(t *testing.T) {
 	// Even when elevated, the note gives only the reason: the admin warning is a
 	// permanent line in the window, not repeated in notes.
 	runningElevated = func() bool { return true }
-	res := s.AddPaths(nil, []string{path})
+	res := s.AddPaths(nil, "", []string{path})
 	if res.Note != "No files could be added:\n  "+path+": drive "+missingDrive+" isn't available to sage." {
 		t.Fatalf("note: %q", res.Note)
 	}
@@ -378,7 +378,7 @@ func TestAddPathsExplainsUnreadable(t *testing.T) {
 	// Some files readable, some not: the good ones are added and the rest listed.
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "ok.txt"), "x")
-	res = s.AddPaths(nil, []string{filepath.Join(dir, "ok.txt"), filepath.Join(dir, "gone.txt")})
+	res = s.AddPaths(nil, "", []string{filepath.Join(dir, "ok.txt"), filepath.Join(dir, "gone.txt")})
 	if len(res.Files) != 1 || !strings.Contains(res.Note, "Not added:") || !strings.Contains(res.Note, "gone.txt: not found") {
 		t.Fatalf("partial add: %+v", res)
 	}
@@ -388,7 +388,7 @@ func TestAddPathsExplainsUnreadable(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		many = append(many, filepath.Join(dir, fmt.Sprintf("gone%d.txt", i)))
 	}
-	res = s.AddPaths(nil, many)
+	res = s.AddPaths(nil, "", many)
 	if strings.Count(res.Note, "\n") != 6 || !strings.HasSuffix(res.Note, "  ...and 3 more.") {
 		t.Fatalf("cap: %q", res.Note)
 	}

@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,45 @@ func isElevated() bool {
 	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType,
 		(*byte)(unsafe.Pointer(&elevationType)), uint32(unsafe.Sizeof(elevationType)), &size)
 	return err == nil && elevationType == 2 // TokenElevationTypeFull
+}
+
+// isHiddenSystem reports a file with both the hidden and the system attribute, as Windows
+// gives desktop.ini and Thumbs.db.
+func isHiddenSystem(info os.FileInfo) bool {
+	const both = windows.FILE_ATTRIBUTE_HIDDEN | windows.FILE_ATTRIBUTE_SYSTEM
+	return fileAttributes(info)&both == both
+}
+
+// isCloudOnly reports a file whose content isn't on this PC (OneDrive "online-only"):
+// reading it would download it.
+func isCloudOnly(info os.FileInfo) bool {
+	return fileAttributes(info)&(windows.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|windows.FILE_ATTRIBUTE_OFFLINE) != 0
+}
+
+func fileAttributes(info os.FileInfo) uint32 {
+	if d, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
+		return d.FileAttributes
+	}
+	return 0
+}
+
+// copyZoneMark copies the "from the internet" mark (the Zone.Identifier stream) that
+// browsers put on downloads. Without it Windows would run a decrypted program with no
+// SmartScreen warning. Best effort: many files have no mark, and some drives can't hold one.
+func copyZoneMark(from, to string) {
+	const stream = ":Zone.Identifier"
+	f, err := os.Open(from + stream)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	mark, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	// The check also guards against a virtual drive that ignores the stream name and
+	// opens the file itself: that must not be written over the output.
+	if err != nil || !strings.HasPrefix(string(mark), "[ZoneTransfer]") {
+		return
+	}
+	retryWhileLocked(func() error { return os.WriteFile(to+stream, mark, 0o600) })
 }
 
 // showInExplorer opens the file's folder in Explorer with the file selected.

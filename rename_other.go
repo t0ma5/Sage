@@ -2,7 +2,10 @@
 
 package main
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
 // renameNoReplace moves a file without ever replacing an existing one. A hard
 // link fails if the target exists, and the source is removed only after it
@@ -23,3 +26,11 @@ func isElevated() bool { return false }
 func isNetUnreachable(error) bool { return false }
 
 func showInExplorer(string) error { return nil }
+
+func isHiddenSystem(os.FileInfo) bool { return false }
+
+func isCloudOnly(os.FileInfo) bool { return false }
+
+func copyZoneMark(_, _ string) {}
+
+func copySecret(string) error { return errors.New("copying is only supported on Windows") }

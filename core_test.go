@@ -229,13 +229,22 @@ func TestEncryptedIdentityFileReported(t *testing.T) {
 }
 
 func TestMergeFiles(t *testing.T) {
-	files, mode, ignored, dups := mergeFiles([]string{`C:\a.txt`}, []string{`C:\b.txt`, `c:\A.TXT`})
+	files, mode, ignored, dups := mergeFiles([]string{`C:\a.txt`}, "encrypt", []string{`C:\b.txt`, `c:\A.TXT`}, isAgeFile)
 	if len(files) != 2 || mode != "encrypt" || ignored != 0 || dups != 1 {
 		t.Fatalf("append: %v %s %d %d", files, mode, ignored, dups)
 	}
-	files, mode, ignored, _ = mergeFiles(files, []string{`C:\x.age`})
-	if len(files) != 1 || mode != "decrypt" || ignored != 2 {
-		t.Fatalf("age switch: %v %s %d", files, mode, ignored)
+	// The list keeps its mode: a stray .age file must not empty it.
+	files, mode, ignored, _ = mergeFiles(files, "encrypt", []string{`C:\x.age`}, isAgeFile)
+	if len(files) != 2 || mode != "encrypt" || ignored != 1 {
+		t.Fatalf("encrypt list + .age: %v %s %d", files, mode, ignored)
+	}
+	files, mode, ignored, _ = mergeFiles([]string{`C:\x.age`}, "decrypt", []string{`C:\a.txt`, `C:\y.age`}, isAgeFile)
+	if len(files) != 2 || mode != "decrypt" || ignored != 1 {
+		t.Fatalf("decrypt list + others: %v %s %d", files, mode, ignored)
+	}
+	files, mode, ignored, _ = mergeFiles(nil, "", []string{`C:\a.txt`, `C:\y.age`}, isAgeFile)
+	if len(files) != 1 || mode != "decrypt" || ignored != 1 {
+		t.Fatalf("mixed drop on an empty list: %v %s %d", files, mode, ignored)
 	}
 }
 

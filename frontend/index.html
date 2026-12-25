@@ -9,83 +9,78 @@
 <!-- Icons (outline, 24x24), used with <svg><use href="#i-..."/></svg>. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
-        <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/><path d="M12 11v6M9 14h6"/></symbol>
-        <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v3.5"/><path d="M16 19h6M19 16v6"/></symbol>
-        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
-        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6"/></symbol>
-        <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></symbol>
         <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
-        <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/></symbol>
-        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></symbol>
-        <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></symbol>
         <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M5 19l2.76-7.36A1 1 0 0 1 8.7 11H20a1 1 0 0 1 .95 1.32L19 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h5a2 2 0 0 1 2 2v2"/></symbol>
         <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
-        <symbol id="i-wand" viewBox="0 0 24 24"><path d="M6 21L21 6l-3-3L3 18l3 3zM15 6l3 3M9 3a2 2 0 0 0 2 2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0 2-2M19 13a2 2 0 0 0 2 2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0 2-2"/></symbol>
+        <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="2.5" d="M12 5h.01M12 12h.01M12 19h.01"/></symbol>
         <symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
     </defs>
 </svg>
 
 <div class="app">
     <header class="toolbar">
-        <button id="addFiles" class="tb green" title="Add files"><svg class="ic"><use href="#i-file-plus"/></svg>Files</button>
-        <button id="addFolder" class="tb green" title="Add the files in a folder"><svg class="ic"><use href="#i-folder-plus"/></svg>Folder</button>
-        <span class="sep"></span>
-        <button id="clear" class="tb" title="Remove all files from the list"><svg class="ic"><use href="#i-trash"/></svg>Clear</button>
-        <button id="inspect" class="tb" title="Show what .age files are encrypted to"><svg class="ic"><use href="#i-search"/></svg>Inspect</button>
+        <button id="addFiles" class="text-btn" title="Add files">+ Files</button>
+        <button id="addFolder" class="text-btn" title="Add the files in a folder">+ Folder</button>
         <div class="spacer"></div>
-        <button id="adminChip" class="pill admin" title="sage is running as administrator: click for details" hidden>Admin</button>
-        <button id="about" class="tb icon-only" title="About sage" aria-label="About sage"><svg class="ic"><use href="#i-info"/></svg></button>
+        <button id="adminChip" class="admin" title="sage is running as administrator: click for details" hidden>Admin</button>
+        <button id="menuBtn" class="icon-btn" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg class="ic"><use href="#i-dots"/></svg></button>
+        <div id="menu" class="menu" role="menu" aria-labelledby="menuBtn" hidden>
+            <button id="clear" role="menuitem" tabindex="-1" title="Remove all files from the list">Clear</button>
+            <button id="inspect" role="menuitem" tabindex="-1" title="Show what age files are encrypted to">Inspect</button>
+            <button id="help" role="menuitem" tabindex="-1">Help with keys</button>
+            <button id="about" role="menuitem" tabindex="-1">About sage</button>
+        </div>
     </header>
 
     <section class="files" data-file-drop-target>
-        <div class="list-head" aria-hidden="true"><span>Name</span><span id="colSecond">Folder</span><span class="num">Size</span><span></span></div>
         <div id="list" class="list" role="list" aria-label="Files"></div>
         <div id="summary" class="summary" role="status"></div>
     </section>
 
     <section class="card">
-        <div class="tabs" role="tablist">
-            <button id="tabPassphrase" role="tab" class="tab" aria-controls="panelPassphrase">Passphrase</button>
-            <button id="tabRecipient" role="tab" class="tab" aria-controls="panelRecipient">Keys</button>
+        <div class="tabs">
+            <div class="tablist" role="tablist">
+                <button id="tabPassphrase" role="tab" class="tab" aria-controls="panelPassphrase">Passphrase</button>
+                <button id="tabRecipient" role="tab" class="tab" aria-controls="panelRecipient">Keys</button>
+            </div>
+            <div class="spacer"></div>
+            <button id="copyPass" class="text-btn small" type="button" title="Copy the generated passphrase (kept out of clipboard history)" hidden><span id="copyLabel" aria-live="polite">Copy</span></button>
+            <button id="genPass" class="text-btn small" type="button" title="Generate a strong passphrase">Generate</button>
         </div>
-        <div class="panels">
-            <div id="panelPassphrase" class="panel passphrase" role="tabpanel" aria-labelledby="tabPassphrase">
-                <div class="field-wrap">
-                    <input id="passphrase" type="password" placeholder="Passphrase" autocomplete="off" spellcheck="false"/>
-                    <button id="showPass" class="eye" type="button" title="Show passphrase" aria-label="Show passphrase" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
-                </div>
-                <input id="confirm" type="password" placeholder="Repeat passphrase" autocomplete="off" spellcheck="false"/>
-                <button id="genPass" class="link" type="button"><svg class="ic sm"><use href="#i-wand"/></svg>Generate a strong passphrase</button>
+        <div id="panelPassphrase" class="panel passphrase" role="tabpanel" aria-labelledby="tabPassphrase">
+            <div class="field-wrap">
+                <input id="passphrase" type="password" placeholder="Passphrase" aria-label="Passphrase" autocomplete="off" spellcheck="false"/>
+                <button id="showPass" class="icon-btn eye" type="button" title="Show passphrase" aria-label="Show passphrase" aria-pressed="false"><svg class="ic"><use href="#i-eye"/></svg></button>
             </div>
+            <input id="confirm" type="password" placeholder="Repeat passphrase" aria-label="Repeat passphrase" autocomplete="off" spellcheck="false"/>
+        </div>
 
-            <div id="panelRecipient" class="panel recipient" role="tabpanel" aria-labelledby="tabRecipient" hidden>
-                <div class="row">
-                    <strong>Encrypt to</strong>
-                    <span class="muted">public keys, one per line &middot; # comment</span>
-                    <div class="spacer"></div>
-                    <button id="help" class="tb icon-only" title="Help" aria-label="Help">?</button>
-                </div>
-                <textarea id="recipients" rows="2" spellcheck="false" wrap="off"></textarea>
-                <div class="row">
-                    <input id="recipientsFile" type="text" class="mono grow" placeholder="...and/or a recipients file (-R)" spellcheck="false"/>
-                    <button id="browseRecipients" class="btn secondary">Browse...</button>
-                </div>
-                <div class="row gap-top">
-                    <strong>Decrypt with</strong>
-                    <span class="muted">identity (secret key) files, one path per line</span>
-                    <div class="spacer"></div>
-                    <button id="addIdentity" class="btn secondary">Add file...</button>
-                </div>
-                <textarea id="identities" rows="2" spellcheck="false" wrap="off"></textarea>
-                <div class="row">
-                    <button id="keygen" class="btn secondary">Generate new key pair</button>
-                    <label class="switch"><input id="pq" type="checkbox" role="switch"/><span class="track"></span>Post-quantum</label>
-                </div>
+        <div id="panelRecipient" class="panel recipient" role="tabpanel" aria-labelledby="tabRecipient" hidden>
+            <div class="row">
+                <label class="label" for="recipients">Encrypt to</label>
+                <span class="muted">public keys, one per line &middot; # comment</span>
             </div>
+            <textarea id="recipients" rows="2" spellcheck="false" wrap="off"></textarea>
+            <div class="row field">
+                <input id="recipientsFile" type="text" class="mono" placeholder="and/or a recipients file" aria-label="Recipients file" spellcheck="false"/>
+                <button id="browseRecipients" class="text-btn small">Browse</button>
+            </div>
+            <div class="row gap-top">
+                <label class="label" for="identities">Decrypt with</label>
+                <span class="muted">secret key files, one path per line</span>
+                <div class="spacer"></div>
+                <button id="addIdentity" class="text-btn small">Add file</button>
+            </div>
+            <textarea id="identities" rows="2" spellcheck="false" wrap="off"></textarea>
         </div>
         <div class="options">
-            <label class="switch"><input id="armor" type="checkbox" role="switch"/><span class="track"></span>ASCII armor <span class="muted">(text output for e-mail or chat)</span></label>
+            <label class="switch" title="Text output instead of binary, for e-mail or chat"><input id="armor" type="checkbox" role="switch"/><span class="track"></span><span class="on-label">ASCII armor</span></label>
+            <div id="keyOptions" class="row" hidden>
+                <div class="spacer"></div>
+                <label class="switch" title="Make post-quantum keys (recommended)"><input id="pq" type="checkbox" role="switch"/><span class="track"></span><span class="on-label">Post-quantum</span></label>
+                <button id="keygen" class="text-btn small">New key pair</button>
+            </div>
         </div>
     </section>
 
@@ -104,7 +99,7 @@
         <h2 id="helpTitle">Keys</h2>
         <p><strong>Encrypt:</strong> needs at least one recipient or a recipients file. A recipient is an age public key (<code>age1...</code>, post-quantum <code>age1pq1...</code>) or an SSH public key (<code>ssh-ed25519 ...</code>, <code>ssh-rsa ...</code>). Everyone listed can decrypt the file. Post-quantum and classic keys can't be mixed in one file. Prefer post-quantum keys: a future quantum computer could decrypt files encrypted to classic ones, so sage warns about them.</p>
         <p><strong>Decrypt:</strong> needs at least one identity file holding secret keys (<code>AGE-SECRET-KEY-1...</code>) or an SSH private key. Unused ones are ignored.</p>
-        <p><strong>Generate new key pair</strong> creates an identity file and adds it here together with its public key. Keep that file secret and backed up: without it, files encrypted to its public key cannot be decrypted.</p>
+        <p><strong>New key pair</strong> creates an identity file and adds it here together with its public key. Keep that file secret and backed up: without it, files encrypted to its public key cannot be decrypted.</p>
         <p><strong>Not supported yet:</strong> age plugins, passphrase-protected identity files and passphrase-protected SSH keys.</p>
         <div class="modal-actions"><button id="helpClose" class="btn primary">Close</button></div>
     </div>
@@ -113,10 +108,10 @@
 <div id="aboutDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" hidden>
     <div class="modal-body about">
         <img src="/appicon.png" alt="" class="about-icon"/>
-        <h2 id="aboutTitle" class="about-title">sage <span id="aboutVersion" class="muted"></span></h2>
-        <p class="about-sub">Simple GUI for <strong>age</strong></p>
+        <h2 id="aboutTitle">sage <span id="aboutVersion" class="muted"></span></h2>
+        <p>Simple GUI for age</p>
         <p><a href="#" data-url="https://github.com/t0ma5/sage">github.com/t0ma5/sage</a></p>
-        <p class="muted about-small">Encryption by the official age library:<br/>
+        <p class="muted">Encryption by the official age library:<br/>
             <a href="#" data-url="https://github.com/FiloSottile/age">github.com/FiloSottile/age</a></p>
         <div class="modal-actions"><button id="aboutClose" class="btn primary">Close</button></div>
     </div>
@@ -124,10 +119,20 @@
 
 <div id="adminDialog" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="adminTitle" aria-describedby="adminText" hidden>
     <div class="modal-body about">
-        <div class="admin-icon" aria-hidden="true">!</div>
-        <h2 id="adminTitle" class="about-title">Warning</h2>
+        <h2 id="adminTitle" class="warn">Warning</h2>
         <p id="adminText" class="admin-text"></p>
         <div class="modal-actions"><button id="adminClose" class="btn primary">Close</button></div>
+    </div>
+</div>
+
+<div id="closeDialog" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="closeTitle" aria-describedby="closeText" hidden>
+    <div class="modal-body">
+        <h2 id="closeTitle">Still working</h2>
+        <p id="closeText">Closing now stops the job. Files already finished stay; the current one is not written.</p>
+        <div class="modal-actions">
+            <button id="closeKeep" class="btn primary">Keep working</button>
+            <button id="closeStop" class="btn danger">Stop and close</button>
+        </div>
     </div>
 </div>
 

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	appTitle     = "sage v0.2.0"
+	appTitle     = "sage v0.3.0"
 	settingsFile = "sageSettings.json"
 )
 
@@ -46,7 +47,7 @@ type Settings struct {
 // Request is the window's current state: what to process and how.
 type Request struct {
 	Files          []string `json:"files"`
-	Mode           string   `json:"mode"` // "encrypt", "decrypt" or ""
+	Mode           string   `json:"mode"` // the list's mode, from AddResult; see modeOf
 	Tab            string   `json:"tab"`  // "passphrase" or "recipient"
 	Passphrase     string   `json:"passphrase"`
 	Confirm        string   `json:"confirm"`
@@ -92,6 +93,9 @@ type AddResult struct {
 	Files []string `json:"files"`
 	Mode  string   `json:"mode"`
 	Note  string   `json:"note"`
+	Warn  bool     `json:"warn"` // something was not added
+	// AgeFiles are the files that are age files by content but not named .age.
+	AgeFiles []string `json:"ageFiles"`
 	// Sizes in bytes, for the list's Size column.
 	Sizes map[string]int64 `json:"sizes"`
 }
@@ -132,6 +136,7 @@ func init() {
 	application.RegisterEvent[Progress]("job:progress")
 	application.RegisterEvent[JobDone]("job:done")
 	application.RegisterEvent[[]string]("files:dropped")
+	application.RegisterEvent[application.Void]("close:asked")
 }
 
 type SageService struct {
@@ -144,6 +149,10 @@ type SageService struct {
 	cancel         context.CancelFunc
 	inflight       sync.WaitGroup
 	settingsBroken atomic.Bool
+	closeAnyway    atomic.Bool
+
+	ageMu        sync.Mutex
+	ageByContent map[string]bool // files added that are age files without the .age name
 
 	onBytes func() // tests only: called as data is processed
 }
@@ -170,12 +179,23 @@ func (s *SageService) LaunchPaths() []string {
 
 // LoadSettings reads sageSettings.json. A damaged file is kept as
 // sageSettings.json.bad (so saving the defaults can't destroy it) and reported
-// in Notice.
+// in Notice. One that can't be read (another program holds it) is left alone, and
+// nothing is saved over it.
 func (s *SageService) LoadSettings() Settings {
 	st := Settings{ActiveTab: "passphrase"}
 	path := filepath.Join(s.baseDir, settingsFile)
-	data, err := os.ReadFile(path)
-	if err == nil {
+	var data []byte
+	err := retryWhileLocked(func() (err error) {
+		data, err = os.ReadFile(path)
+		return err
+	})
+	switch {
+	case errors.Is(err, os.ErrNotExist): // first start
+	case err != nil:
+		s.settingsBroken.Store(true)
+		st.Notice = "The settings file could not be read (is another program using it?), so your saved keys and paths are missing here " +
+			"and settings will not be saved. Close sage and start it again."
+	default:
 		// Notepad and PowerShell 5 may add a UTF-8 byte-order mark; that's not damage.
 		data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 		var loaded Settings
@@ -247,7 +267,7 @@ func looksLikeBase64Blob(s string) bool {
 // SaveSettings writes to a temp file and renames it, so a crash can't wipe them.
 func (s *SageService) SaveSettings(st Settings) error {
 	if s.settingsBroken.Load() {
-		return errors.New("the damaged settings file could not be moved aside, so settings are not saved")
+		return errors.New("the settings file could not be loaded when sage started, so settings are not saved")
 	}
 	st.Notice = ""
 	st.Recipients = keepLines(st.Recipients, isRecipientLine)
@@ -271,38 +291,88 @@ func (s *SageService) SaveSettings(st Settings) error {
 
 // ---------------------------------------------------------------- file list
 
-// AddPaths adds dropped or chosen paths to the list.
-func (s *SageService) AddPaths(existing, added []string) AddResult {
-	expanded, skippedDirs, problems := expandPaths(added)
-	if len(expanded) == 0 {
-		note := "No files found in what was added."
-		if len(problems) > 0 {
-			note = "No files could be added:\n" + problemLines(problems)
+// AddPaths adds dropped or chosen paths to the list, whose mode so far is mode.
+func (s *SageService) AddPaths(existing []string, mode string, added []string) AddResult {
+	expanded, skippedDirs, systemFiles, problems := expandPaths(added)
+	s.noteAgeContent(existing, expanded)
+
+	files, mode, ignored, duplicates := mergeFiles(existing, s.modeOf(existing, mode), expanded, s.isAge)
+	var ageFiles []string
+	again := 0 // age files that this add puts in an encrypt list
+	for _, f := range files {
+		if !isAgeFile(f) && s.isAge(f) {
+			ageFiles = append(ageFiles, f)
+			if mode == "encrypt" && !slices.Contains(existing, f) {
+				again++
+			}
 		}
-		return AddResult{Files: existing, Mode: modeOf(existing), Note: note, Sizes: sizesOf(existing)}
 	}
-	files, mode, ignored, duplicates := mergeFiles(existing, expanded)
-	note := ""
+	var notes []string
 	switch {
+	case len(expanded) == 0 && len(problems) == 0:
+		notes = append(notes, "No files found in what was added.")
+	case ignored > 0 && mode == "encrypt":
+		notes = append(notes, fmt.Sprintf("%d .age file(s) not added: the files in the list will be encrypted. To decrypt, choose Clear in the menu first.", ignored))
+	case ignored > 0 && len(existing) > 0:
+		notes = append(notes, fmt.Sprintf("%d other file(s) not added: the files in the list will be decrypted. To encrypt, choose Clear in the menu first.", ignored))
 	case ignored > 0:
-		note = fmt.Sprintf(".age files present: decrypt mode. Ignored %d other file(s).", ignored)
+		notes = append(notes, fmt.Sprintf("Only the .age files were added, to decrypt them. %d other file(s) not added.", ignored))
 	case len(files) == len(existing) && duplicates > 0:
-		note = "Those files are already in the list."
+		notes = append(notes, "Those files are already in the list.")
+	}
+	if again > 0 {
+		notes = append(notes, fmt.Sprintf("%d file(s) already encrypted with age will be encrypted again. To decrypt, choose Clear in the menu and add only those.", again))
 	}
 	if skippedDirs > 0 {
-		sub := fmt.Sprintf("%d subfolder(s) not included: a folder adds only the files directly inside it.", skippedDirs)
-		if note != "" {
-			note += "\n"
-		}
-		note += sub
+		notes = append(notes, fmt.Sprintf("%d subfolder(s) not included: a folder adds only the files directly inside it.", skippedDirs))
+	}
+	if systemFiles > 0 {
+		notes = append(notes, fmt.Sprintf("%d hidden Windows system file(s) left out (such as desktop.ini).", systemFiles))
 	}
 	if len(problems) > 0 {
-		if note != "" {
-			note += "\n"
+		head := "Not added:\n"
+		if len(expanded) == 0 {
+			head = "No files could be added:\n"
 		}
-		note += "Not added:\n" + problemLines(problems)
+		notes = append(notes, head+problemLines(problems))
 	}
-	return AddResult{Files: files, Mode: mode, Note: note, Sizes: sizesOf(files)}
+	return AddResult{
+		Files: files, Mode: mode, Note: strings.Join(notes, "\n"), Sizes: sizesOf(files), AgeFiles: ageFiles,
+		Warn: ignored > 0 || again > 0 || len(problems) > 0 || len(expanded) == 0,
+	}
+}
+
+// noteAgeContent looks inside added files that aren't named .age and remembers which
+// ones are age files, so that Status, called on every keystroke, reads no files. What is
+// known about files already in the list stays, so adding one twice can't change the list.
+func (s *SageService) noteAgeContent(existing, added []string) {
+	listed := make(map[string]bool, len(existing))
+	for _, f := range existing {
+		listed[f] = true
+	}
+	for _, f := range added {
+		if isAgeFile(f) || listed[f] {
+			continue
+		}
+		is := hasAgeHeader(f)
+		s.ageMu.Lock()
+		if s.ageByContent == nil {
+			s.ageByContent = map[string]bool{}
+		}
+		s.ageByContent[f] = is
+		s.ageMu.Unlock()
+	}
+}
+
+// isAge reports whether a file in the list is an age file, by name or by the content
+// it had when it was added.
+func (s *SageService) isAge(path string) bool {
+	if isAgeFile(path) {
+		return true
+	}
+	s.ageMu.Lock()
+	defer s.ageMu.Unlock()
+	return s.ageByContent[path]
 }
 
 // sizesOf returns each file's size for the list's Size column (missing files are left out).
@@ -317,7 +387,7 @@ func sizesOf(files []string) map[string]int64 {
 }
 
 // problemLines lists unreadable paths, at most 5. (When sage runs as administrator
-// the window shows the warning dialog and the Admin pill, so it isn't repeated here.)
+// the window shows the warning dialog and the Admin label, so it isn't repeated here.)
 func problemLines(problems []string) string {
 	var b strings.Builder
 	for i, p := range problems {
@@ -335,7 +405,7 @@ const adminWarning = "Warning: sage is running as administrator. Windows hides d
 	"also blocks drag & drop from Explorer. Close sage and start it normally."
 
 // AdminWarning returns a warning when sage runs as administrator, for the window's
-// warning dialog and Admin pill.
+// warning dialog and Admin label.
 func (s *SageService) AdminWarning() string {
 	if runningElevated() {
 		return adminWarning
@@ -375,8 +445,18 @@ func (s *SageService) OpenFolder(path string) error {
 	return showInExplorer(path)
 }
 
-func modeOf(files []string) string {
-	_, mode, _, _ := mergeFiles(nil, files)
+// CopyPassphrase puts a generated passphrase on the clipboard, kept out of Windows'
+// clipboard history and cloud clipboard.
+func (s *SageService) CopyPassphrase(passphrase string) error { return copySecret(passphrase) }
+
+// modeOf is what will happen to the files. It comes from the files, never from the
+// window, with one exception: age files not named .age may be encrypted again when the
+// window's list was an encrypt list, so removing the other files doesn't turn it around.
+func (s *SageService) modeOf(files []string, asked string) string {
+	mode := listMode(files, s.isAge)
+	if mode == "decrypt" && asked == "encrypt" && !slices.ContainsFunc(files, isAgeFile) {
+		return "encrypt"
+	}
 	return mode
 }
 
@@ -385,10 +465,9 @@ func modeOf(files []string) string {
 // Status says whether the action can run and, if not, exactly what is missing.
 func (s *SageService) Status(r Request) Status {
 	if len(r.Files) == 0 {
-		return Status{Button: "Encrypt", Hint: "Drop files or folders above, or click Files."}
+		return Status{Button: "Encrypt", Hint: "Output goes next to each file. Nothing is overwritten."}
 	}
-	// The mode comes from the files, never from the window.
-	r.Mode = modeOf(r.Files)
+	r.Mode = s.modeOf(r.Files, r.Mode)
 	verb := "Encrypt"
 	if r.Mode == "decrypt" {
 		verb = "Decrypt"
@@ -511,8 +590,8 @@ func sortedStrings(in []string) []string {
 
 // Start runs a job in the background. Progress and results arrive as events.
 func (s *SageService) Start(r Request) error {
-	r.Mode = modeOf(r.Files) // decided here, never taken from the window
-	r.PassInfo = nil         // judge the real passphrase, not the window's summary of it
+	r.Mode = s.modeOf(r.Files, r.Mode)
+	r.PassInfo = nil // judge the real passphrase, not the window's summary of it
 	st := s.Status(r)
 	if !st.Enabled {
 		return errors.New(st.Hint)
@@ -659,11 +738,16 @@ func (s *SageService) run(ctx context.Context, files []string, encrypt bool,
 		}
 		failed++
 		failedFiles = append(failedFiles, f)
-		report(FileResult{Path: f, Error: friendlyError(err)})
-		// A wrong key on the first file stops the batch: every further file would
-		// cost another slow key derivation and fail the same way.
-		if isWrongKey(err) && ok == 0 {
-			stopReason = "after a wrong passphrase or key"
+		msg, wrongPass := friendlyError(err), false
+		if isWrongKey(err) {
+			msg, wrongPass = explainWrongKey(f, identities, msg)
+		}
+		report(FileResult{Path: f, Error: msg})
+		// A wrong passphrase on the first file stops the batch: every further file would
+		// cost another slow key derivation and fail the same way. Keys are quick to try,
+		// and each file may be for a different one, so they don't stop it.
+		if wrongPass && ok == 0 {
+			stopReason = "after a wrong passphrase"
 			break
 		}
 	}
@@ -714,6 +798,25 @@ func (s *SageService) run(ctx context.Context, files []string, encrypt bool,
 	return result
 }
 
+// explainWrongKey says why a file didn't open, from its header: a wrong passphrase, no
+// matching key, or the wrong tab. wrongPass is true only if a passphrase was really tried.
+func explainWrongKey(path string, identities []age.Identity, fallback string) (msg string, wrongPass bool) {
+	types, _, err := stanzaTypes(path)
+	if err != nil || len(identities) == 0 {
+		return fallback, false
+	}
+	_, usingPass := identities[0].(*age.ScryptIdentity)
+	switch needsPass := slices.Contains(types, "scrypt"); {
+	case needsPass && usingPass:
+		return "wrong passphrase", true
+	case needsPass:
+		return "this file needs a passphrase, not a key: use the Passphrase tab", false
+	case usingPass:
+		return "this file needs a key, not a passphrase: use the Keys tab", false
+	}
+	return "none of your keys can open this file", false
+}
+
 // Cancel stops the running job; the current file's partial output is deleted.
 func (s *SageService) Cancel() {
 	s.mu.Lock()
@@ -723,8 +826,31 @@ func (s *SageService) Cancel() {
 	}
 }
 
-// Shutdown cancels a running job and waits briefly for it to clean up.
+// askBeforeClosing reports whether closing the window now would cut a job short.
+func (s *SageService) askBeforeClosing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running && !s.closeAnyway.Load()
+}
+
+// StopAndClose is the window's answer to "close:asked". The job is stopped before
+// quitting, while the window still answers, so its partial output gets deleted.
+func (s *SageService) StopAndClose() {
+	s.closeAnyway.Store(true)
+	s.stopJob()
+	s.app.Quit()
+}
+
+// ServiceShutdown runs when the app quits; StopAndClose has already stopped the job.
 func (s *SageService) ServiceShutdown() error {
+	if !s.closeAnyway.Load() {
+		s.stopJob()
+	}
+	return nil
+}
+
+// stopJob cancels a running job and waits briefly for it to clean up.
+func (s *SageService) stopJob() {
 	s.Cancel()
 	finished := make(chan struct{})
 	go func() { s.inflight.Wait(); close(finished) }()
@@ -732,7 +858,6 @@ func (s *SageService) ServiceShutdown() error {
 	case <-finished:
 	case <-time.After(5 * time.Second):
 	}
-	return nil
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -833,11 +958,11 @@ func writeNewIdentity(path string, postQuantum bool) (KeyPair, error) {
 	return KeyPair{Path: path, PublicKey: public}, nil
 }
 
-// Inspect describes the .age files in the list without decrypting them.
+// Inspect describes the age files in the list without decrypting them.
 func (s *SageService) Inspect(files []string) string {
 	var out []string
 	for _, f := range files {
-		if isAgeFile(f) {
+		if s.isAge(f) {
 			out = append(out, inspectFile(f))
 		}
 	}

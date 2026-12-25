@@ -145,7 +145,24 @@ func parseRecipientText(text string) ([]age.Recipient, error) {
 	return recs, nil
 }
 
-// parseRecipientsFile mirrors the age CLI's -R handling.
+// errUTF16 is for key files saved as UTF-16, which Windows PowerShell's ">" does.
+var errUTF16 = errors.New("the file is saved as UTF-16 text (Windows PowerShell's \">\" does that); open it in Notepad and save it as UTF-8")
+
+// skipBOM skips the byte-order mark Notepad and PowerShell may put before UTF-8
+// text, and refuses UTF-16.
+func skipBOM(b *bufio.Reader) error {
+	p, _ := b.Peek(3)
+	switch {
+	case bytes.HasPrefix(p, []byte("\xef\xbb\xbf")):
+		b.Discard(3)
+	case bytes.HasPrefix(p, []byte("\xff\xfe")), bytes.HasPrefix(p, []byte("\xfe\xff")):
+		return errUTF16
+	}
+	return nil
+}
+
+// parseRecipientsFile mirrors the age CLI's -R handling, but also accepts a UTF-8
+// byte-order mark and spaces around a key.
 func parseRecipientsFile(name string) ([]age.Recipient, error) {
 	f, err := os.Open(name)
 	if err != nil {
@@ -153,13 +170,17 @@ func parseRecipientsFile(name string) ([]age.Recipient, error) {
 	}
 	defer f.Close()
 
+	b := bufio.NewReader(f)
+	if err := skipBOM(b); err != nil {
+		return nil, fmt.Errorf("recipients file: %w", err)
+	}
 	var recs []age.Recipient
-	lr := &io.LimitedReader{R: f, N: recipientFileSizeLimit + 1}
+	lr := &io.LimitedReader{R: b, N: recipientFileSizeLimit + 1}
 	scanner := bufio.NewScanner(lr)
 	n := 0
 	for scanner.Scan() {
 		n++
-		line := scanner.Text()
+		line := strings.TrimSpace(scanner.Text())
 		if strings.HasPrefix(line, "#") || line == "" {
 			continue
 		}
@@ -252,10 +273,13 @@ func parseIdentityFile(name string) ([]age.Identity, error) {
 	}
 	defer f.Close()
 
+	base := filepath.Base(name)
 	b := bufio.NewReader(f)
+	if err := skipBOM(b); err != nil {
+		return nil, fmt.Errorf("%q: %w", base, err)
+	}
 	p, _ := b.Peek(1024 + len(armor.Header))
 	trimmed := bytes.TrimSpace(p)
-	base := filepath.Base(name)
 
 	switch {
 	case bytes.HasPrefix(p, []byte("age-encryption")) || bytes.HasPrefix(trimmed, []byte(armor.Header)):
@@ -284,7 +308,7 @@ func parseIdentityFile(name string) ([]age.Identity, error) {
 	n := 0
 	for scanner.Scan() {
 		n++
-		line := scanner.Text()
+		line := strings.TrimSpace(scanner.Text())
 		if strings.HasPrefix(line, "#") || line == "" {
 			continue
 		}
@@ -363,10 +387,15 @@ func extensionOf(path string) string {
 }
 
 // decryptedName turns "x.txt.age" into "x.txt"; a file named exactly ".age"
-// becomes ".age.decrypted".
+// becomes ".age.decrypted", and an age file without .age, "x.asc", "x.asc.decrypted".
+// Spaces and dots left at the end ("x .age") are dropped: Windows programs can't
+// open a file whose name ends in one.
 func decryptedName(path string) string {
-	if strings.HasSuffix(strings.ToLower(path), ".age") && len(filepath.Base(path)) > 4 {
-		return path[:len(path)-4]
+	if isAgeFile(path) && len(filepath.Base(path)) > 4 {
+		name := strings.TrimRight(path[:len(path)-4], " .")
+		if name != "" && !os.IsPathSeparator(name[len(name)-1]) {
+			return name
+		}
 	}
 	return path + ".decrypted"
 }
@@ -478,7 +507,7 @@ func friendlyError(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
 	case errors.As(err, &noMatch):
-		return "wrong passphrase, or none of the identities can open this file"
+		return "wrong passphrase, or none of your keys can open this file"
 	}
 	msg := err.Error()
 	if strings.Contains(msg, "incorrect identity") || strings.Contains(msg, "incorrect passphrase") {
@@ -555,6 +584,9 @@ func processFile(ctx context.Context, path string, encrypt bool, recipients []ag
 	if err != nil {
 		return "", err
 	}
+	// A file from the internet stays marked as one, so Windows still warns before
+	// running a decrypted program.
+	copyZoneMark(path, part)
 	published, err := publishPartFile(part, final)
 	if err != nil {
 		return "", err
@@ -610,9 +642,10 @@ func describeAddError(path string, err error) string {
 
 // expandPaths turns dropped or chosen paths into absolute file paths. A folder
 // adds the files directly inside it (following links to files); subfolders are
-// not included and are counted, so the window can say so. Paths that can't be
-// read are returned with the reason.
-func expandPaths(paths []string) (files []string, skippedDirs int, problems []string) {
+// not included and are counted, so the window can say so. So are Windows' own hidden
+// system files (desktop.ini, Thumbs.db), which nobody means to encrypt; dropping such
+// a file itself still adds it. Paths that can't be read are returned with the reason.
+func expandPaths(paths []string) (files []string, skippedDirs, systemFiles int, problems []string) {
 	var out []string
 	for _, p := range paths {
 		abs, err := filepath.Abs(p)
@@ -636,9 +669,15 @@ func expandPaths(paths []string) (files []string, skippedDirs int, problems []st
 		}
 		var names []string
 		for _, e := range entries {
-			fi, err := os.Stat(filepath.Join(abs, e.Name())) // follows links
+			if own, err := e.Info(); err == nil && !e.IsDir() && isHiddenSystem(own) {
+				systemFiles++
+				continue
+			}
+			full := filepath.Join(abs, e.Name())
+			fi, err := os.Stat(full) // follows links
 			switch {
 			case err != nil:
+				problems = append(problems, describeAddError(full, err))
 			case fi.Mode().IsRegular():
 				names = append(names, e.Name())
 			case fi.IsDir():
@@ -650,12 +689,34 @@ func expandPaths(paths []string) (files []string, skippedDirs int, problems []st
 			out = append(out, filepath.Join(abs, n))
 		}
 	}
-	return out, skippedDirs, problems
+	return out, skippedDirs, systemFiles, problems
 }
 
-// mergeFiles adds new files to the list. If any .age file is present, the list
-// becomes decrypt-only and other files are dropped (and counted).
-func mergeFiles(existing, added []string) (files []string, mode string, ignored, duplicates int) {
+// listMode is what a new list of files will be: "decrypt" if any is named .age, or if
+// all are age files by content; otherwise "encrypt"; "" when empty. An age file without
+// the .age name doesn't decide for a mixed list: one message.asc in a folder of documents
+// must not stop them from being encrypted.
+func listMode(files []string, isAge func(string) bool) string {
+	if len(files) == 0 {
+		return ""
+	}
+	all := true
+	for _, f := range files {
+		if isAgeFile(f) {
+			return "decrypt"
+		}
+		all = all && isAge(f)
+	}
+	if all {
+		return "decrypt"
+	}
+	return "encrypt"
+}
+
+// mergeFiles adds new files to the list. A list that already has files keeps its mode,
+// and added files of the other kind are left out (and counted); an empty list takes its
+// mode from what is added.
+func mergeFiles(existing []string, mode string, added []string, isAge func(string) bool) (files []string, newMode string, ignored, duplicates int) {
 	seen := map[string]bool{}
 	for _, f := range append(append([]string{}, existing...), added...) {
 		key := strings.ToLower(filepath.Clean(f))
@@ -668,28 +729,18 @@ func mergeFiles(existing, added []string) (files []string, mode string, ignored,
 	}
 	duplicates -= countDuplicatesWithin(existing)
 
-	hasAge := false
-	for _, f := range files {
-		if isAgeFile(f) {
-			hasAge = true
-			break
-		}
-	}
-	if !hasAge {
-		if len(files) == 0 {
-			return files, "", 0, duplicates
-		}
-		return files, "encrypt", 0, duplicates
+	if len(existing) == 0 || mode == "" {
+		mode = listMode(files, isAge)
 	}
 	var kept []string
 	for _, f := range files {
-		if isAgeFile(f) {
-			kept = append(kept, f)
-		} else {
+		if (mode == "decrypt" && !isAge(f)) || (mode == "encrypt" && isAgeFile(f)) {
 			ignored++
+		} else {
+			kept = append(kept, f)
 		}
 	}
-	return kept, "decrypt", ignored, duplicates
+	return kept, mode, ignored, duplicates
 }
 
 func countDuplicatesWithin(list []string) int {
@@ -705,6 +756,25 @@ func countDuplicatesWithin(list []string) int {
 	return d
 }
 
+// isAgeFile goes by the name; hasAgeHeader by the content.
 func isAgeFile(path string) bool {
 	return strings.HasSuffix(strings.ToLower(path), ".age")
+}
+
+// hasAgeHeader reports whether the file starts like an age file, binary or armored.
+// Files that are only in the cloud (OneDrive) are not read, as that would download them.
+func hasAgeHeader(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || isCloudOnly(info) {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, len(armor.Header)+1024)
+	n, _ := io.ReadFull(f, buf)
+	return bytes.HasPrefix(buf[:n], []byte("age-encryption.org/v1\n")) ||
+		bytes.HasPrefix(bytes.TrimSpace(buf[:n]), []byte(armor.Header))
 }

@@ -32,23 +32,23 @@ sage is unofficial and not affiliated with age's authors.
 ## Use it
 
 1. Start `sage.exe`.
-2. Add files: drop files or folders on the file list, or use the green **Files** / **Folder** buttons. Each addition joins the list (name, folder, size); duplicates are skipped, and **×** removes a file. A folder adds the files directly inside it; the line under the list says how many subfolders were left out, and which paths couldn't be read and why.
+2. Add files: drop files or folders on the file list, or use **+ Files** / **+ Folder**. Each addition joins the list (name and size, plus the folder if two files have the same name); duplicates are skipped, and **×** removes a file. A folder adds the files directly inside it; the line under the list says how many subfolders and hidden Windows system files (`desktop.ini`, `Thumbs.db`) were left out, and which paths couldn't be read and why.
 3. Choose a tab, **Passphrase** or **Keys**, and fill it in.
 4. Click the button at the bottom right (**Encrypt 3 files**, **Decrypt 1 file**, ...) or press Enter in a passphrase field.
 
 The line next to the button always says what is missing ("Repeat the passphrase to confirm it.", "Add an identity file under 'Decrypt with'."). After a run, each file's row shows its result: a check mark and the file written (with a button that shows it in its folder), or what went wrong. Finished files stay in the list for reference but aren't processed again; failed ones are retried by the next run.
 
-**Encrypt or decrypt is chosen by the files:** `.age` files are decrypted, everything else is encrypted. If you add both kinds, only the `.age` files are kept.
+**Encrypt or decrypt is chosen by the files:** `.age` files are decrypted, everything else is encrypted. The first files added decide which; after that, files of the other kind aren't added, and a note says so (**Clear** in the ⋮ menu starts over). If the first drop has both kinds, only the `.age` files are added. Age files with another name (`message.asc`) are recognised by their content and decrypted when added on their own; mixed with other files they are encrypted again, with a warning.
 
 ### Passphrase
 
-For files protected with a passphrase (`age -p`). Encrypting asks for it twice; the eye button reveals it. **Generate a strong passphrase** fills in a random one (six groups of five characters, 35 with the dashes, about 148 bits) and shows it, so you can copy it somewhere safe. A passphrase containing a line break (usually from pasting) is refused. A wrong passphrase on the first file stops the batch, because every further file would fail the same way after another slow key derivation; files that failed or weren't processed stay in the list for a retry.
+For files protected with a passphrase (`age -p`). Encrypting asks for it twice; the eye button reveals it. **Generate** fills in a random one (six groups of five characters, 35 with the dashes, about 148 bits) and shows it; **Copy** puts it on the clipboard, kept out of the clipboard history (Win+V) and cloud clipboard, so you can store it somewhere safe. A passphrase containing a line break (usually from pasting) is refused. A wrong passphrase on the first file stops the batch, because every further file would fail the same way after another slow key derivation; files that failed or weren't processed stay in the list for a retry. Keys are quick to try, so a file that none of your keys opens doesn't stop the others.
 
 ### Keys
 
 - **Encrypt to:** public keys, one per line: age keys (`age1...`), post-quantum age keys (`age1pq1...`), tagged keys, or SSH keys (`ssh-ed25519 ...`, `ssh-rsa ...`). `#` starts a comment. And/or a recipients file. Everyone listed can decrypt the file.
 - **Decrypt with:** identity (secret key) files, one path per line: age identity files or unencrypted SSH private keys.
-- **Generate new key pair** writes a new identity file to a folder you choose, as `age-key.txt` or `age-key (1).txt`, and adds it to the boxes. It is **post-quantum** by default, as with `age-keygen`; switch **Post-quantum** off only if you need a classic key. Keep that file secret and backed up: without it, files encrypted to its public key can't be decrypted.
+- **New key pair** writes a new identity file to a folder you choose, as `age-key.txt` or `age-key (1).txt`, and adds it to the boxes. It is **post-quantum** by default, as with `age-keygen`; switch **Post-quantum** off only if you need a classic key. Keep that file secret and backed up: without it, files encrypted to its public key can't be decrypted.
 
 **Post-quantum.** Since age v1.4.0, classic keys (`age1...`, SSH keys, `age1tag1...`) are no longer considered safe for files that must stay secret for years: a future quantum computer could decrypt them ([age's explanation](https://age-encryption.org/pq-warning)). sage follows age: it still encrypts and decrypts with classic keys, but warns. Encrypting to a classic key turns the hint amber, and after decrypting, sage names the files that were encrypted to classic keys so you can re-encrypt them with a post-quantum key (`age1pq1...`) or a passphrase. Passphrase files are already post-quantum.
 
@@ -62,15 +62,17 @@ Not supported yet: age plugins (e.g. YubiKey), and passphrase-protected identity
 
 - Encrypt adds `.age`, decrypt removes it. **Existing files are never overwritten:** a taken name becomes `name (1).ext` (`archive (1).tar.gz`, `.gitignore (1)`).
 - Each file is written as `name.part` first and renamed only when it finished correctly. A failed or cancelled file leaves nothing behind; a crash leaves an obvious `.part` file, never a truncated file under the real name.
+- A downloaded file keeps Windows' "from the internet" mark, so a decrypted program still gets the usual warning.
 - Works on virtual drives such as a mounted Cryptomator vault, and in folders with paths over 260 characters.
-- **Cancel** stops the current file and removes its partial output. **Inspect** shows what an `.age` file is encrypted to and whether it is post-quantum, without decrypting it.
-- The **(i)** button shows the version and links to this repository and to age.
-- Started as administrator (for example from a search tool that runs elevated), sage says so in a dialog and keeps an amber **Admin** pill in the toolbar: Windows then hides drives mapped by your normal account, such as Cryptomator vaults, and blocks drag and drop from Explorer.
+- **Cancel** stops the current file and removes its partial output. Closing the window during a job asks first. **Inspect**, in the ⋮ menu, shows what an age file is encrypted to and whether it is post-quantum, without decrypting it.
+- **About sage** in the ⋮ menu shows the version and links to this repository and to age.
+- Started as administrator (for example from a search tool that runs elevated), sage says so in a dialog and keeps an amber **Admin** label at the top: Windows then hides drives mapped by your normal account, such as Cryptomator vaults, and blocks drag and drop from Explorer.
 
 ### Options and settings
 
 - **ASCII armor:** text output instead of binary, for e-mail or chat.
 - Settings are saved in `sageSettings.json` next to `sage.exe`. Only recipients, comments and paths are stored; secret keys, pasted private keys and other stray text never are. A damaged settings file is kept as `sageSettings.json.bad` and reported.
+- The window is drawn by WebView2, part of Windows, which keeps its own cache in `%APPDATA%\sage.exe` (named after the exe) on each PC you run sage on. sage saves nothing there; you can delete the folder while sage is closed.
 
 ### Send to
 
@@ -103,6 +105,8 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a ve
 go test ./...
 ```
 
+GitHub Actions runs them, a type check and a frontend build on pull requests and on pushes to `main` that change more than documentation (`.github/workflows/test.yml`); that builds no release.
+
 The tests cover passphrase and key round trips, armor, SSH keys, output naming and the never-overwrite rule, cleanup after wrong passphrases, cancels and damaged input, long paths, recipient and settings checks, and the batch runner. The interop tests encrypt with sage and decrypt with the official `age.exe` and vice versa; they use `age.exe` from PATH, or point `SAGE_TEST_AGE` at one (and keep `age-plugin-batchpass.exe` next to it). They are skipped when it is missing, unless `SAGE_REQUIRE_INTEROP=1` is set.
 
 ## Project layout
@@ -112,7 +116,8 @@ The tests cover passphrase and key round trips, armor, SSH keys, output naming a
 | `core.go` | Encryption core: key parsing (mirrors the age CLI), output naming, `.part` files, one file at a time. No GUI code. |
 | `service.go` | What the window calls: status and hints, the batch runner, settings, dialogs, key generation, Inspect. |
 | `main.go` | Window and app setup. |
-| `rename_windows.go` | Rename that never replaces a file, with long-path support. |
+| `rename_windows.go` | Windows file work: rename that never replaces a file, long paths, file attributes, the "from the internet" mark. |
+| `clipboard_windows.go` | Copying a passphrase without it entering the clipboard history. |
 | `frontend/` | The window: `index.html`, `src/main.ts`, `src/style.css`. |
 | `*_test.go` | Tests. |
 

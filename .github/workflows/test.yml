@@ -1,0 +1,68 @@
+# Tests, a type check and a frontend build on every push to main. Builds no release:
+# release.yml does that, for version tags only.
+name: test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep these two the same as in release.yml.
+  AGE_VERSION: v1.4.0
+  AGE_WINDOWS_AMD64_SHA256: 127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Install the Wails CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      # Also makes frontend/dist, which main.go embeds.
+      - name: Build the frontend
+        run: wails3 task common:build:frontend
+
+      - name: Type check
+        working-directory: frontend
+        run: npx --no-install tsc --noEmit
+
+      - name: Get the official age CLI for the interop tests (checksum pinned)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "age-$env:AGE_VERSION-windows-amd64.zip"
+          gh release download $env:AGE_VERSION -R FiloSottile/age -p $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:AGE_WINDOWS_AMD64_SHA256) { throw "Checksum mismatch for ${zip}: $hash" }
+          Expand-Archive $zip -DestinationPath agecli
+          "SAGE_TEST_AGE=$pwd\agecli\age\age.exe" >> $env:GITHUB_ENV
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (interop with age.exe required)
+        env:
+          SAGE_REQUIRE_INTEROP: "1"
+        run: go test ./...

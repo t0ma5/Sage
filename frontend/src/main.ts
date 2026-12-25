@@ -16,6 +16,7 @@ const fill = $("progressFill");
 const passphrase = $<HTMLInputElement>("passphrase");
 const confirmPass = $<HTMLInputElement>("confirm");
 const showPass = $<HTMLButtonElement>("showPass");
+const copyPass = $<HTMLButtonElement>("copyPass");
 const recipients = $<HTMLTextAreaElement>("recipients");
 const recipientsFile = $<HTMLInputElement>("recipientsFile");
 const identities = $<HTMLTextAreaElement>("identities");
@@ -30,6 +31,7 @@ type RowStatus = "ready" | "working" | "done" | "failed";
 interface Entry {
     path: string;
     size?: number;
+    age?: boolean; // an age file by content, without the .age name
     status: RowStatus;
     output?: string; // the file written
     error?: string;  // why it failed
@@ -44,17 +46,23 @@ let notes = "";         // notes from adding files, settings, etc.
 let notesWarn = false;
 let notesSticky = false; // a reminder that a run doesn't clear (the generated passphrase)
 let standingNotice = ""; // damaged or unsaveable settings: shown again after Clear
+let generated = "";     // the last generated passphrase, for its Copy button
 let addGeneration = 0;   // Clear bumps it: drops still being read, or queued, then land nowhere
 
-/** The files the next run will process. */
+/** The rows the next run will process. */
+function pendingEntries(): Entry[] {
+    return entries.filter(e => e.status !== "done");
+}
 function pending(): string[] {
-    return entries.filter(e => e.status !== "done").map(e => e.path);
+    return pendingEntries().map(e => e.path);
 }
 
-/** .age files are decrypted, everything else encrypted (Go keeps the list from mixing). */
-function modeOf(paths: string[]): "" | "encrypt" | "decrypt" {
-    if (paths.length === 0) return "";
-    return paths.every(p => p.toLowerCase().endsWith(".age")) ? "decrypt" : "encrypt";
+const isAge = (e: Entry) => e.age === true || e.path.toLowerCase().endsWith(".age");
+
+/** What the next run does. Go decides it when the first files are added; it stays until the list is empty. */
+let listMode = "";
+function mode(): string {
+    return pendingEntries().length === 0 ? "" : listMode;
 }
 
 function baseName(p: string): string {
@@ -93,9 +101,9 @@ const STATUS_TEXT: Record<RowStatus, string> = {
 
 function rowButton(iconName: string, label: string, onclick: () => void, disabled = false): HTMLButtonElement {
     const btn = document.createElement("button");
-    btn.className = "row-btn";
+    btn.className = "icon-btn";
     btn.type = "button";
-    btn.append(icon(iconName));
+    btn.append(icon(iconName, "ic sm"));
     btn.title = label;
     btn.setAttribute("aria-label", label);
     btn.dataset.action = iconName;
@@ -116,6 +124,18 @@ function removeEntry(e: Entry) {
     (next ?? $("addFiles")).focus();
 }
 
+/** File names that are in the list more than once: only those rows show their folder. */
+let clashing = new Set<string>();
+function findClashes() {
+    const seen = new Set<string>();
+    clashing = new Set();
+    for (const e of entries) {
+        const name = baseName(e.path).toLowerCase();
+        if (seen.has(name)) clashing.add(name);
+        seen.add(name);
+    }
+}
+
 function buildRow(e: Entry): HTMLElement {
     const row = document.createElement("div");
     row.className = `row-file ${e.status}`;
@@ -123,25 +143,27 @@ function buildRow(e: Entry): HTMLElement {
     row.title = e.path;
 
     const name = document.createElement("span");
-    name.className = "cell-name";
-    const iconName = e.status === "done" ? "check" : e.status === "failed" ? "alert"
-        : e.status === "working" ? "loader" : e.path.toLowerCase().endsWith(".age") ? "lock" : "file";
-    const label = document.createElement("span");
-    label.className = "ellipsis";
-    label.textContent = baseName(e.path);
-    name.append(icon(iconName), label);
+    name.className = "cell-name ellipsis";
+    name.textContent = baseName(e.path);
 
-    // Second column: the folder, or after a run the output name or what went wrong.
+    // Beside the name: the file written, or the folder if another file has the same name.
     const sub = document.createElement("span");
-    sub.className = "cell-sub ellipsis";
-    const detail = e.status === "done" ? `\u2192 ${baseName(e.output ?? "")}`
-        : e.status === "failed" ? e.error ?? "Failed" : folderOf(e.path);
-    sub.textContent = detail;
-    if (e.status === "done") sub.title = e.output ?? "";
-    if (e.status === "failed") sub.title = e.error ?? "";
+    sub.className = "cell-sub";
+    const text = document.createElement("span");
+    text.className = "ellipsis";
+    if (e.status === "done") {
+        text.textContent = baseName(e.output ?? "");
+        sub.title = e.output ?? "";
+        sub.append(icon("check", "ic sm"), text);
+    } else if (e.status === "working") {
+        sub.append(icon("loader", "ic sm"));
+    } else if (clashing.has(baseName(e.path).toLowerCase())) {
+        text.textContent = folderOf(e.path);
+        sub.append(text);
+    }
 
     const size = document.createElement("span");
-    size.className = "num cell-sub";
+    size.className = "cell-size";
     size.textContent = formatSize(e.size);
 
     const actions = document.createElement("span");
@@ -151,18 +173,21 @@ function buildRow(e: Entry): HTMLElement {
             () => SageService.OpenFolder(e.output ?? "").catch(err => setNotes(String(err?.message ?? err), true))));
     }
     actions.append(rowButton("x", `Remove ${baseName(e.path)} from the list`, () => removeEntry(e), busy));
-
-    // Screen readers: the row says what it is and how it went (the icon is decorative).
-    row.setAttribute("aria-label", `${baseName(e.path)}, ${STATUS_TEXT[e.status]}: ${detail}`);
     row.append(name, sub, size, actions);
+
+    if (e.status === "failed") {
+        const error = document.createElement("span");
+        error.className = "row-error";
+        error.textContent = e.error ?? "Failed";
+        row.append(error);
+    }
+
+    // Screen readers: the row says what it is and how it went.
+    const detail = e.status === "done" ? `written to ${baseName(e.output ?? "")}`
+        : e.status === "failed" ? e.error ?? "" : folderOf(e.path);
+    row.setAttribute("aria-label", `${baseName(e.path)}, ${STATUS_TEXT[e.status]}: ${detail}`);
     rowEls.set(e, row);
     return row;
-}
-
-function updateHeader() {
-    // After a run the second column shows each file's result instead of its folder.
-    const ran = entries.filter(e => e.status === "done" || e.status === "failed").length;
-    $("colSecond").textContent = ran === 0 ? "Folder" : ran === entries.length ? "Result" : "Folder / result";
 }
 
 /** Rebuild every row, keeping the scroll position and keyboard focus. */
@@ -175,18 +200,17 @@ function renderList() {
 
     list.replaceChildren();
     rowEls.clear();
-    updateHeader();
+    findClashes();
     if (entries.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty";
         empty.setAttribute("role", "listitem");
-        const title = document.createElement("strong");
+        const title = document.createElement("span");
         title.textContent = "Drop files or folders here";
-        const l1 = document.createElement("span");
-        l1.textContent = ".age files are decrypted, everything else is encrypted.";
-        const l2 = document.createElement("span");
-        l2.textContent = "Output goes next to each file; existing files are never overwritten.";
-        empty.append(icon("file-plus"), title, l1, l2);
+        const line = document.createElement("span");
+        line.className = "muted";
+        line.textContent = ".age files are decrypted, everything else is encrypted";
+        empty.append(title, line);
         list.append(empty);
         return;
     }
@@ -206,7 +230,6 @@ function updateRow(e: Entry) {
     const row = buildRow(e);
     old.replaceWith(row);
     if (hadFocus) row.querySelector<HTMLButtonElement>(`button[data-action='${hadFocus}']`)?.focus();
-    updateHeader();
 }
 
 function setNotes(text: string, warn = false, sticky = false) {
@@ -223,7 +246,7 @@ function renderSummary() {
         lines.push(lastSummary);
     } else if (todo.length) {
         const bytes = entries.filter(e => e.status !== "done").reduce((s, e) => s + (e.size ?? 0), 0);
-        const verb = modeOf(todo) === "decrypt" ? "decrypted" : "encrypted";
+        const verb = mode() === "decrypt" ? "decrypted" : "encrypted";
         lines.push(`${todo.length} file${todo.length === 1 ? "" : "s"} will be ${verb} \u00b7 ${formatSize(bytes)}`);
     }
     summary.replaceChildren();
@@ -249,7 +272,7 @@ function request(withPassphrase = false) {
     const p = passphrase.value, c = confirmPass.value;
     const files = pending();
     return {
-        files, mode: modeOf(files), tab,
+        files, mode: mode(), tab,
         passphrase: withPassphrase ? p : "",
         confirm: withPassphrase ? c : "",
         passInfo: {set: p !== "", confirmSet: c !== "", match: p === c, lineBreak: /[\r\n]/.test(p + c)},
@@ -263,11 +286,13 @@ function request(withPassphrase = false) {
 let refreshSeq = 0;
 
 async function refresh() {
-    const mode = modeOf(pending());
-    confirmPass.hidden = mode === "decrypt";
-    $("genPass").hidden = mode === "decrypt";
-    armor.disabled = busy || mode === "decrypt";
-    $<HTMLButtonElement>("inspect").disabled = busy || !entries.some(e => e.path.toLowerCase().endsWith(".age"));
+    const decrypting = mode() === "decrypt";
+    confirmPass.hidden = decrypting;
+    $("genPass").hidden = decrypting || tab !== "passphrase";
+    // Copy is for the generated passphrase only, as long as it is what's in the field.
+    copyPass.hidden = decrypting || tab !== "passphrase" || generated === "" || passphrase.value !== generated;
+    armor.disabled = busy || decrypting;
+    $<HTMLButtonElement>("inspect").disabled = busy || !entries.some(isAge);
 
     for (const id of ["addFiles", "addFolder", "clear", "tabPassphrase", "tabRecipient", "help",
         "browseRecipients", "addIdentity", "keygen", "genPass", "showPass"]) {
@@ -291,7 +316,7 @@ async function refresh() {
     actionBtn.disabled = !st.enabled;
     actionBtn.textContent = st.button;
     if (entries.length && pending().length === 0) {
-        hint.textContent = "All done. Add more files, or Clear to start over.";
+        hint.textContent = "All done. Add more files to start again.";
         hint.classList.remove("warn");
     } else {
         hint.textContent = st.hint;
@@ -307,7 +332,7 @@ function setTab(t: "passphrase" | "recipient", save = true) {
         $(id).tabIndex = on ? 0 : -1;
     }
     $("panelPassphrase").hidden = t !== "passphrase";
-    $("panelRecipient").hidden = t !== "recipient";
+    $("panelRecipient").hidden = $("keyOptions").hidden = t !== "recipient";
     if (save) saveSettingsSoon();
     refresh();
 }
@@ -330,7 +355,7 @@ function saveSettingsSoon() {
         } as any).catch(err => {
             if (!settingsErrorShown) {
                 settingsErrorShown = true;
-                standingNotice = String(err?.message ?? err);
+                standingNotice ||= String(err?.message ?? err); // the notice from the start says more
                 setNotes(standingNotice, true, true);
             }
         });
@@ -355,27 +380,34 @@ async function addPathsNow(paths: string[] | null, generation: number) {
         hint.classList.add("warn");
         return;
     }
-    const before = pending();
-    const res = await SageService.AddPaths(before, paths);
-    // Cleared while Go was reading (a slow network folder): neither the drop nor the
-    // files listed before it come back.
-    if (generation !== addGeneration) return;
-    if (busy) {
-        // A job started while this was in flight; say so instead of dropping the files silently.
-        setNotes("Files added while a job ran were not included. Add them again.", true);
-        return;
-    }
+    const same = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
+    let before: string[], res;
+    do {
+        before = pending();
+        res = await SageService.AddPaths(before, mode(), paths);
+        // Cleared while Go was reading (a slow network folder): neither the drop nor the
+        // files listed before it come back.
+        if (generation !== addGeneration) return;
+        if (busy) {
+            // A job started while this was in flight; say so instead of dropping the files silently.
+            setNotes("Files added while a job ran were not included. Add them again.", true);
+            return;
+        }
+        // A row removed meanwhile must not come back either: merge again with the list as it is now.
+    } while (!same(before, pending()));
     const resFiles = res.files ?? []; // Go sends an empty list as null
-    const warn = res.note.startsWith("No files") || res.note.includes("Not added");
+    const warn = res.warn;
     // Nothing new: keep the list (and the last run's results); just show the note.
-    if (resFiles.length === before.length && resFiles.every((p, i) => p === before[i])) {
+    if (same(resFiles, before)) {
         setNotes(res.note, warn);
         return;
     }
     const sizes = res.sizes ?? {};
     // New files start a new batch: finished rows from the last run go away.
     const old = new Map(entries.filter(e => e.status !== "done").map(e => [e.path, e]));
-    entries = resFiles.map(p => old.get(p) ?? {path: p, size: sizes[p], status: "ready" as RowStatus});
+    listMode = res.mode;
+    const ageFiles = new Set(res.ageFiles ?? []);
+    entries = resFiles.map(p => old.get(p) ?? {path: p, size: sizes[p], age: ageFiles.has(p), status: "ready" as RowStatus});
     for (const e of entries) if (e.size === undefined) e.size = sizes[e.path];
     lastSummary = "";
     setProgress(0, false);
@@ -397,7 +429,10 @@ function appendLine(area: HTMLTextAreaElement, line: string) {
 let dialogOpener: HTMLElement | null = null;
 
 function openDialog(id: string) {
-    dialogOpener = document.activeElement as HTMLElement | null;
+    // From the menu, which has just closed: go back to its button.
+    const from = document.activeElement as HTMLElement | null;
+    dialogOpener = from && menu.contains(from) ? menuBtn : from;
+    closeMenu(false);
     $(id).hidden = false;
     $(id).querySelector<HTMLButtonElement>(".modal-actions .btn")?.focus();
 }
@@ -412,6 +447,46 @@ function closeDialog(id: string) {
 function openModal(): HTMLElement | null {
     return document.querySelector<HTMLElement>(".modal:not([hidden])");
 }
+
+// The menu: arrows move, Esc or a click elsewhere closes. Its items keep their own
+// onclick; the menu closes after any of them.
+const menu = $("menu");
+const menuBtn = $<HTMLButtonElement>("menuBtn");
+
+function closeMenu(refocus = true) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    menuBtn.setAttribute("aria-expanded", "false");
+    if (refocus) menuBtn.focus();
+}
+
+menuBtn.onclick = () => {
+    if (!menu.hidden) { closeMenu(); return; }
+    menu.hidden = false;
+    menuBtn.setAttribute("aria-expanded", "true");
+    menu.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+};
+menu.addEventListener("click", () => closeMenu());
+menu.addEventListener("keydown", e => {
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>("button:not([disabled])"));
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const to = e.key === "ArrowDown" ? (i + 1) % items.length
+        : e.key === "ArrowUp" ? (i - 1 + items.length) % items.length
+        : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    if (to >= 0) {
+        e.preventDefault();
+        items[to].focus();
+    } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu();
+    } else if (e.key === "Tab") {
+        closeMenu(); // then Tab moves on from the button
+    }
+});
+document.addEventListener("pointerdown", e => {
+    const at = e.target as Node;
+    if (!menu.contains(at) && !menuBtn.contains(at)) closeMenu(false);
+});
 
 document.addEventListener("keydown", e => {
     const modal = openModal();
@@ -504,8 +579,18 @@ Events.On("job:done", ev => {
     for (const r of d.results ?? []) applyResult(r);
     for (const e of entries) if (e.status === "working") e.status = "ready"; // not reached (cancelled)
     lastSummary = d.summary;
+    closeDialog("closeDialog"); // nothing left to interrupt
     renderList();
     refresh();
+});
+
+// The window's X during a job: Go kept the window open and asks here.
+Events.On("close:asked", () => {
+    if (!busy) { SageService.StopAndClose(); return; } // the job ended just now
+    if (!$("closeDialog").hidden) return;
+    const open = openModal();
+    if (open) closeDialog(open.id);
+    openDialog("closeDialog");
 });
 
 Events.On("files:dropped", ev => addPaths(ev.data as string[]));
@@ -551,12 +636,24 @@ $("genPass").onclick = async () => {
     genArmed = false;
     try {
         const p = await SageService.GeneratePassphrase();
-        passphrase.value = confirmPass.value = p;
+        generated = passphrase.value = confirmPass.value = p;
         setPassVisible(true);
         setNotes("Generated a passphrase. Copy it and keep it somewhere safe: without it the files can't be decrypted.", true, true);
         refresh();
     } catch (err: any) {
         setNotes("Could not generate a passphrase: " + (err?.message ?? err), true);
+    }
+};
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+copyPass.onclick = async () => {
+    const label = $("copyLabel");
+    try {
+        await SageService.CopyPassphrase(generated);
+        label.textContent = "Copied";
+        clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => { label.textContent = "Copy"; }, 2000);
+    } catch (err: any) {
+        setNotes("Could not copy the passphrase: " + (err?.message ?? err), true);
     }
 };
 $("tabPassphrase").onclick = () => setTab("passphrase");
@@ -579,7 +676,7 @@ $("clear").onclick = () => {
     addGeneration++; // a drop still being read is dropped too
     entries = [];
     lastSummary = "";
-    passphrase.value = confirmPass.value = "";
+    passphrase.value = confirmPass.value = generated = "";
     genArmed = false;
     setPassVisible(false);
     setNotes(standingNotice, standingNotice !== "", standingNotice !== ""); // settings warnings stay
@@ -639,6 +736,11 @@ $("aboutClose").onclick = () => closeDialog("aboutDialog");
 $("adminChip").onclick = () => openDialog("adminDialog");
 $("adminClose").onclick = () => closeDialog("adminDialog");
 $("infoClose").onclick = () => closeDialog("infoDialog");
+$("closeKeep").onclick = () => closeDialog("closeDialog");
+$("closeStop").onclick = () => {
+    $<HTMLButtonElement>("closeStop").disabled = true;
+    SageService.StopAndClose();
+};
 // Links open in the default browser, not inside the app window.
 document.querySelectorAll<HTMLAnchorElement>("a[data-url]").forEach(a => {
     a.onclick = e => { e.preventDefault(); Browser.OpenURL(a.dataset.url!); };
@@ -661,7 +763,7 @@ document.querySelectorAll<HTMLAnchorElement>("a[data-url]").forEach(a => {
     setProgress(0, false);
     setTab(st.activeTab === "recipient" ? "recipient" : "passphrase", false);
     // Running as administrator: a warning dialog at start (like About), and an "Admin"
-    // pill in the toolbar that reopens it, so a later blocked drag still has an explanation.
+    // label in the toolbar that reopens it, so a later blocked drag still has an explanation.
     const adminWarning = await SageService.AdminWarning();
     if (adminWarning) {
         // The app's name in bold: "<b>sage</b> is running as administrator. ... Close <b>sage</b> and ..."
